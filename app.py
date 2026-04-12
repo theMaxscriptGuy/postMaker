@@ -1,6 +1,6 @@
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, QThread, Qt, Signal
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -18,12 +18,35 @@ from PySide6.QtWidgets import (
 )
 from qt_material import apply_stylesheet
 
+from postAgent import run_post_agent
+
+
+class AgentWorker(QObject):
+    finished = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, api_key: str, prompt: str) -> None:
+        super().__init__()
+        self.api_key = api_key
+        self.prompt = prompt
+
+    def run(self) -> None:
+        try:
+            result = run_post_agent(self.api_key, self.prompt)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+            return
+
+        self.finished.emit(result)
+
 
 class ChatWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("PostMaker Desktop Chat")
         self.resize(960, 720)
+        self.worker_thread: QThread | None = None
+        self.worker: AgentWorker | None = None
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -65,15 +88,6 @@ class ChatWindow(QMainWindow):
         chat_card = self._build_card()
         chat_layout = chat_card.layout()
 
-        transcript_label = QLabel("Chat")
-        chat_layout.addWidget(transcript_label)
-
-        self.transcript = QTextEdit()
-        self.transcript.setReadOnly(True)
-        self.transcript.setPlaceholderText("Conversation history will appear here.")
-        self.transcript.setMinimumHeight(320)
-        chat_layout.addWidget(self.transcript)
-
         prompt_label = QLabel("Prompt")
         chat_layout.addWidget(prompt_label)
 
@@ -82,6 +96,15 @@ class ChatWindow(QMainWindow):
         self.prompt_input.setMinimumHeight(140)
         self.prompt_input.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         chat_layout.addWidget(self.prompt_input)
+
+        transcript_label = QLabel("Output")
+        chat_layout.addWidget(transcript_label)
+
+        self.transcript = QTextEdit()
+        self.transcript.setReadOnly(True)
+        self.transcript.setPlaceholderText("Generated workflow output will appear here.")
+        self.transcript.setMinimumHeight(320)
+        chat_layout.addWidget(self.transcript)
 
         action_row = QHBoxLayout()
         action_row.setSpacing(12)
@@ -135,18 +158,45 @@ class ChatWindow(QMainWindow):
 
         self.status_label.setText("Processing...")
         self.process_button.setEnabled(False)
-
         self._append_message("User", prompt)
-
-        # Placeholder response until the next round of functionality is defined.
-        self._append_message(
-            "Assistant",
-            "UI scaffold is ready. Share the next functionality and I will wire the real processing flow.",
-        )
-
         self.prompt_input.clear()
+
+        self.worker_thread = QThread()
+        self.worker = AgentWorker(api_key, prompt)
+        self.worker.moveToThread(self.worker_thread)
+
+        self.worker_thread.started.connect(self.worker.run)
+        self.worker.finished.connect(self._handle_agent_result)
+        self.worker.failed.connect(self._handle_agent_error)
+        self.worker.finished.connect(self.worker_thread.quit)
+        self.worker.failed.connect(self.worker_thread.quit)
+        self.worker_thread.finished.connect(self._cleanup_worker)
+
+        self.worker_thread.start()
+
+    def _handle_agent_result(self, result: dict) -> None:
+        final_response = result.get("final_response", "").strip()
+        if final_response:
+            self._append_message("Assistant", final_response)
+        else:
+            self._append_message("Assistant", "The workflow completed but returned an empty response.")
+
         self.status_label.setText("Complete")
         self.process_button.setEnabled(True)
+
+    def _handle_agent_error(self, error_message: str) -> None:
+        self._append_message("System", f"Processing failed: {error_message}")
+        self.status_label.setText("Failed")
+        self.process_button.setEnabled(True)
+        QMessageBox.critical(self, "Processing Failed", error_message)
+
+    def _cleanup_worker(self) -> None:
+        if self.worker is not None:
+            self.worker.deleteLater()
+        if self.worker_thread is not None:
+            self.worker_thread.deleteLater()
+        self.worker = None
+        self.worker_thread = None
 
 
 def main() -> None:

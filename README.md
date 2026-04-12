@@ -1,6 +1,6 @@
 # PostMaker Desktop App
 
-This is a Python desktop chat scaffold built with `PySide6` and styled using `qt-material` for a Material-inspired interface.
+This is a Python desktop chat app built with `PySide6` and styled using `qt-material` for a Material-inspired interface.
 
 ## Features
 
@@ -8,7 +8,7 @@ This is a Python desktop chat scaffold built with `PySide6` and styled using `qt
 - Prompt input area
 - Chat transcript panel
 - `Start Processing` button
-- Placeholder processing flow for the next round of functionality
+- LinkedIn post workflow powered by `postAgent.py`
 
 ## Run
 
@@ -21,4 +21,4 @@ python app.py
 
 ## Next Step
 
-Send the actual chat functionality you want, and this UI can be connected to the OpenAI workflow.
+The `Start Processing` button now initializes the OpenAI client from the entered API key, runs the workflow in `postAgent.py`, and shows the final generated response in the desktop chat.
